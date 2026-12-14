@@ -45,3 +45,21 @@ body{background:radial-gradient(ellipse at 10% 0%,#e2f4f1 0,transparent 38%),rad
   .print-sheet-footer{height:5mm;display:flex;align-items:end;justify-content:flex-end;font-size:7.5pt;color:#63758a}
   .print-empty{padding:5mm;border-bottom:.22mm solid #b7c5cf}
 }
+
+/* V2.2 — student management; existing photo and print dimensions unchanged. */
+.student-name-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:180px}
+.student-name-actions>span{font-weight:400}
+.student-name-actions .manage-student-btn{margin:0;padding:5px 10px;min-height:32px;background:#eaf4f4;color:#286d78;border:1px solid #cfe5e5;font-size:11px;white-space:nowrap}
+.student-name-actions .manage-student-btn:hover{background:#d9eeee}
+.manage-student-dialog{width:min(490px,calc(100% - 24px));max-height:90vh;padding:24px;color:#24384e}
+.manage-student-dialog .toolbar{margin-bottom:16px}
+.manage-student-info{display:flex;flex-direction:column;gap:4px;background:#f1f6fa;padding:15px;border-radius:14px;margin:12px 0}
+.manage-student-info strong,.delete-warning strong{font-weight:500}
+.manage-student-info small{color:#5c6f82}
+.delete-warning{background:#fff1f1;border:1px solid #f2cdcd;padding:15px;border-radius:14px;color:#963f43;margin:12px 0}
+.delete-warning p{font-size:13px;margin:8px 0 0;white-space:normal}
+.manage-student-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
+.delete-student-confirm{font:inherit;font-weight:400;border:1px solid #ad4148;background:#ad4148;color:white;border-radius:13px;min-height:44px;padding:10px 16px;cursor:pointer}
+.delete-student-confirm:hover{background:#96343b}
+.delete-student-confirm:disabled{opacity:.6;cursor:not-allowed}
+@media print{.student-name-actions{min-width:0;display:block}.manage-student-dialog,.manage-student-btn{display:none!important}}

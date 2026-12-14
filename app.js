@@ -3,6 +3,7 @@ const $=id=>document.getElementById(id), cfg=window.APP_CONFIG||{};
 const configured=cfg.supabaseUrl?.startsWith('https://')&&!cfg.supabaseUrl.includes('YOUR-')&&cfg.supabaseKey&&!cfg.supabaseKey.includes('YOUR-')&&window.supabase;
 const db=configured?window.supabase.createClient(cfg.supabaseUrl,cfg.supabaseKey,{auth:{persistSession:false,autoRefreshToken:true,detectSessionInUrl:false}}):null;
 let activeRoom="", reportGeneration=0, refreshGeneration=0;
+let managedStudent=null, deleteInProgress=false, adminSessionGeneration=0;
 const photoCache=new Map();
 let selected=null, photoData='', photoGeneration=0, roster=[], filtered=[], currentPhoto=null, isAdmin=false, requireCode=true;
 $('school').textContent=cfg.schoolName||'ระบบส่งข้อมูลนักเรียน';
@@ -24,7 +25,7 @@ async function compress(file){if(!file||!['image/jpeg','image/png','image/webp']
 $('photo').onchange=async()=>{const gen=++photoGeneration;photoData='';$('preview').hidden=true;$('preview').removeAttribute('src');$('uploadHint').hidden=false;const f=$('photo').files[0];if(!f)return;$('submitBtn').disabled=true;try{const b64=await compress(f);if(gen!==photoGeneration)return;photoData=b64;$('preview').src='data:image/jpeg;base64,'+b64;$('preview').hidden=false;$('uploadHint').hidden=true;msg('studentMsg');}catch(e){if(gen===photoGeneration){$('photo').value='';msg('studentMsg',e.message,'error');}}finally{if(gen===photoGeneration)$('submitBtn').disabled=false;}};
 $('submitForm').onsubmit=e=>{e.preventDefault();if(!selected||!photoData){msg('studentMsg','กรุณาเลือกภาพและกรอกข้อมูลให้ครบ','error');return;}const s=selected,code=$('studentCode').value.trim(),nick=$('nickname').value.trim(),phone=$('phone').value.trim();if(!nick||!/^0\d{9}$/.test(phone)){msg('studentMsg','กรุณากรอกชื่อเล่นและเบอร์โทร 10 หลักให้ถูกต้อง','error');return;}busy($('submitBtn'),async()=>{const r=await rpc('sp_submit',{p_id:s.student_id,p_code:code,p_nickname:nick,p_phone:phone,p_photo:photoData});if(selected!==s)return;if(!r?.submitted)throw Error('SUBMIT_FAILED');photoData='';$('submitForm').reset();$('preview').removeAttribute('src');$('preview').hidden=true;$('uploadHint').hidden=false;showStudent({...s,submitted:true});msg('studentMsg',r.already?'ข้อมูลนี้ถูกส่งแล้ว':'บันทึกข้อมูลสำเร็จ','success');},studentError);};
 function clearReport(){clearPrintReport();activeRoom='';reportGeneration++;photoCache.clear();filtered=[];$('reportBody').replaceChildren();$('reportResults').hidden=true;$('reportPlaceholder').hidden=false;$('statusFilter').value='';$('searchFilter').value='';$('photoProgress').textContent='';$('showReportBtn').disabled=!isAdmin||!$('roomFilter').value;updateStats(roster);}
-function setAdmin(on){isAdmin=on;$('dashboard').hidden=!on;$('loginCard').hidden=on;if(!on){refreshGeneration++;roster=[];$('roomFilter').replaceChildren(new Option('— เลือกห้องเรียน —',''));clearReport();$('adminPhoto').removeAttribute('src');currentPhoto=null;if($('photoDialog').open)$('photoDialog').close();}}
+function setAdmin(on){adminSessionGeneration++;isAdmin=on;$('dashboard').hidden=!on;$('loginCard').hidden=on;if(!on){if($('manageStudentDialog').open)$('manageStudentDialog').close();managedStudent=null;refreshGeneration++;roster=[];$('roomFilter').replaceChildren(new Option('— เลือกห้องเรียน —',''));clearReport();$('adminPhoto').removeAttribute('src');currentPhoto=null;if($('photoDialog').open)$('photoDialog').close();}}
 $('loginForm').onsubmit=e=>{e.preventDefault();busy($('loginBtn'),async()=>{if(!db)throw Error('ยังไม่ได้ตั้งค่า Supabase');const password=$('password').value;$('password').value='';const {error}=await db.auth.signInWithPassword({email:cfg.adminEmail,password});if(error){const code=error.code||'';const explanations={invalid_credentials:'อีเมลบัญชีผู้ดูแลหรือรหัสผ่านไม่ตรงกับ Supabase',email_not_confirmed:'บัญชีผู้ดูแลยังไม่ได้ยืนยัน (ให้สร้างด้วย Auto Confirm User)',email_provider_disabled:'ยังไม่ได้เปิด Email provider ใน Supabase',over_request_rate_limit:'ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอสักครู่',user_banned:'บัญชีผู้ดูแลถูกระงับ',unexpected_failure:'Supabase พบข้อผิดพลาดภายใน'};throw Error((explanations[code]||error.message||'ไม่สามารถเข้าสู่ระบบได้')+' ['+(code||error.status||'AUTH_ERROR')+']');}try{await rpc('sp_admin_check');}catch(e){await db.auth.signOut();throw e;}setAdmin(true);msg('adminMsg');await refresh();},adminError);};
 $('logoutBtn').onclick=()=>busy($('logoutBtn'),async()=>{setAdmin(false);await db.auth.signOut();msg('adminMsg');},adminError);
 async function refresh(){const gen=++refreshGeneration;const data=await allRows('sp_admin_report');if(!isAdmin||gen!==refreshGeneration)return;roster=data;const old=$('roomFilter').value,rooms=[...new Set(roster.map(x=>x.room))].sort((a,b)=>a.localeCompare(b,'th',{numeric:true}));$('roomFilter').replaceChildren(new Option('— เลือกห้องเรียน —',''),...rooms.map(r=>new Option(r,r)));$('roomFilter').value=rooms.includes(old)?old:'';$('showReportBtn').disabled=!$('roomFilter').value;reportGeneration++;photoCache.clear();if(activeRoom&&rooms.includes(activeRoom)&&activeRoom===$('roomFilter').value)render();else clearReport();}
@@ -36,7 +37,7 @@ function status(r){return r.submitted_at?'ส่งแล้ว':'ยังไ�
 function date(v){return v?new Date(v).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'short',timeStyle:'short'}):'—';}
 function cell(tr,value){const td=document.createElement('td');td.textContent=value??'—';tr.append(td);return td;}
 function action(text,handler,extra=''){const b=document.createElement('button');b.type='button';b.className='secondary '+extra;b.textContent=text;b.onclick=handler;return b;}
-function render(){if(!isAdmin||!activeRoom)return;const generation=++reportGeneration,st=$('statusFilter').value,q=$('searchFilter').value.trim().toLowerCase();const group=roster.filter(r=>r.room===activeRoom);updateStats(group);filtered=group.filter(r=>(!st||(st==='sent')===!!r.submitted_at)&&(!q||(r.student_id+' '+r.full_name+' '+(r.nickname||'')).toLowerCase().includes(q)));$('reportCount').textContent='แสดง '+filtered.length+' จาก '+group.length+' คน';const frag=document.createDocumentFragment(),jobs=[];for(const r of filtered){const tr=document.createElement('tr');const pic=cell(tr,'');pic.className='photo-cell';const holder=document.createElement(r.submitted_at?'button':'span');holder.className='student-thumb';if(r.submitted_at){holder.type='button';holder.title='เปิดรูป '+r.full_name;holder.setAttribute('aria-label','เปิดรูป '+r.full_name);holder.onclick=()=>openPhoto(r);holder.textContent='กำลังโหลด';jobs.push({r,holder});}else{holder.textContent='—';holder.title='ยังไม่ส่งรูป';}pic.append(holder);for(const v of [r.seat_no,r.student_id,r.full_name,r.room,r.nickname,r.phone])cell(tr,v);const td=cell(tr,'');const badge=document.createElement('span');badge.className='pill'+(r.submitted_at?' done':'');badge.textContent=status(r);td.append(badge);cell(tr,date(r.submitted_at));const a=cell(tr,'');a.className='noPrint';if(r.submitted_at){a.append(action('ดูรูป',()=>openPhoto(r)),action('เปิดให้ส่งใหม่',()=>resetSubmission(r),'danger'));}else a.textContent='—';frag.append(tr);}if(!filtered.length){const tr=document.createElement('tr');const td=cell(tr,'ไม่พบข้อมูลนักเรียน');td.colSpan=10;frag.append(tr);}$('reportBody').replaceChildren(frag);loadReportPhotos(jobs,generation);}
+function render(){if(!isAdmin||!activeRoom)return;const generation=++reportGeneration,st=$('statusFilter').value,q=$('searchFilter').value.trim().toLowerCase();const group=roster.filter(r=>r.room===activeRoom);updateStats(group);filtered=group.filter(r=>(!st||(st==='sent')===!!r.submitted_at)&&(!q||(r.student_id+' '+r.full_name+' '+(r.nickname||'')).toLowerCase().includes(q)));$('reportCount').textContent='แสดง '+filtered.length+' จาก '+group.length+' คน';const frag=document.createDocumentFragment(),jobs=[];for(const r of filtered){const tr=document.createElement('tr');const pic=cell(tr,'');pic.className='photo-cell';const holder=document.createElement(r.submitted_at?'button':'span');holder.className='student-thumb';if(r.submitted_at){holder.type='button';holder.title='เปิดรูป '+r.full_name;holder.setAttribute('aria-label','เปิดรูป '+r.full_name);holder.onclick=()=>openPhoto(r);holder.textContent='กำลังโหลด';jobs.push({r,holder});}else{holder.textContent='—';holder.title='ยังไม่ส่งรูป';}pic.append(holder);for(const v of [r.seat_no,r.student_id])cell(tr,v);const nameCell=cell(tr,'');const nameWrap=document.createElement('div');nameWrap.className='student-name-actions';const nameText=document.createElement('span');nameText.textContent=r.full_name;const manageBtn=action('จัดการนักเรียน',()=>openManageStudent(r),'manage-student-btn noPrint');manageBtn.setAttribute('aria-label','จัดการนักเรียน '+r.full_name);nameWrap.append(nameText,manageBtn);nameCell.append(nameWrap);for(const v of [r.room,r.nickname,r.phone])cell(tr,v);const td=cell(tr,'');const badge=document.createElement('span');badge.className='pill'+(r.submitted_at?' done':'');badge.textContent=status(r);td.append(badge);cell(tr,date(r.submitted_at));const a=cell(tr,'');a.className='noPrint';if(r.submitted_at){a.append(action('ดูรูป',()=>openPhoto(r)),action('เปิดให้ส่งใหม่',()=>resetSubmission(r),'danger'));}else a.textContent='—';frag.append(tr);}if(!filtered.length){const tr=document.createElement('tr');const td=cell(tr,'ไม่พบข้อมูลนักเรียน');td.colSpan=10;frag.append(tr);}$('reportBody').replaceChildren(frag);loadReportPhotos(jobs,generation);}
 async function loadReportPhotos(jobs,generation){let next=0,finished=0,failed=0;const valid=()=>isAdmin&&generation===reportGeneration;const progress=()=>{if(!valid())return;$('photoProgress').textContent=jobs.length?(finished===jobs.length?'โหลดรูปแล้ว '+(finished-failed)+'/'+jobs.length+(failed?' • โหลดไม่สำเร็จ '+failed+' รูป (กดดูรูปเพื่อลองใหม่)':''):'กำลังโหลดรูป '+finished+'/'+jobs.length):'ไม่มีรูปที่ส่ง';$('printBtn').disabled=finished<jobs.length;};progress();async function worker(){while(valid()&&next<jobs.length){const {r,holder}=jobs[next++];try{let data=photoCache.get(r.student_id);if(!data)data=await rpc('sp_admin_photo',{p_id:r.student_id});if(!valid())return;if(!data)throw Error('NO_PHOTO');const img=document.createElement('img');img.alt='รูป '+r.full_name;img.src='data:image/jpeg;base64,'+data;await img.decode();if(!valid())return;photoCache.set(r.student_id,data);holder.replaceChildren(img);}catch(e){if(!valid())return;failed++;holder.textContent='ดูรูป';holder.classList.add('photo-failed');}finished++;progress();}}await Promise.all(Array.from({length:Math.min(4,jobs.length)},worker));}
 for(const id of ['statusFilter','searchFilter'])$(id).addEventListener('input',render);
 async function openPhoto(r){try{const gen=reportGeneration;const data=photoCache.get(r.student_id)||await rpc('sp_admin_photo',{p_id:r.student_id});if(!isAdmin||gen!==reportGeneration)return;if(!data)throw Error('ไม่พบรูป');photoCache.set(r.student_id,data);currentPhoto={id:r.student_id,data};$('photoTitle').textContent=r.full_name;$('adminPhoto').src='data:image/jpeg;base64,'+data;$('photoDialog').showModal();}catch(e){adminError(e);}}
@@ -44,6 +45,50 @@ $('closePhoto').onclick=()=>$('photoDialog').close();$('photoDialog').onclose=()
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('downloadPhoto').onclick=()=>{if(!currentPhoto||!isAdmin)return;const b=Uint8Array.from(atob(currentPhoto.data),c=>c.charCodeAt(0));download(new Blob([b],{type:'image/jpeg'}),currentPhoto.id+'.jpg');};
 async function resetSubmission(r){if(!confirm('ลบข้อมูลและรูปที่ส่งของ '+r.full_name+' เพื่อเปิดให้ส่งใหม่หรือไม่?'))return;try{await rpc('sp_admin_reset',{p_id:r.student_id});await refresh();msg('adminMsg','เปิดให้ส่งใหม่แล้ว','success');}catch(e){adminError(e);}}
+// V2.2 — admin-only permanent student deletion, with explicit confirmation.
+function openManageStudent(r){
+  if(!isAdmin||deleteInProgress||!roster.some(x=>x.student_id===r.student_id))return;
+  managedStudent=r;
+  $('manageStudentName').textContent=r.full_name;
+  $('manageStudentDetails').textContent='รหัส '+r.student_id+' • ห้อง '+r.room+' • '+status(r);
+  msg('manageStudentMsg');
+  $('manageStudentDialog').showModal();
+  $('cancelManageStudent').focus();
+}
+function closeManageStudent(){if(!deleteInProgress)$('manageStudentDialog').close();}
+$('closeManageStudent').onclick=closeManageStudent;
+$('cancelManageStudent').onclick=closeManageStudent;
+$('manageStudentDialog').addEventListener('cancel',e=>{if(deleteInProgress)e.preventDefault();});
+$('manageStudentDialog').addEventListener('close',()=>{managedStudent=null;msg('manageStudentMsg');});
+$('deleteStudentBtn').onclick=async()=>{
+  if(!isAdmin||!managedStudent||deleteInProgress)return;
+  const r=managedStudent,session=adminSessionGeneration;
+  const valid=()=>isAdmin&&session===adminSessionGeneration;
+  deleteInProgress=true;
+  const buttons=['closeManageStudent','cancelManageStudent','deleteStudentBtn'];
+  buttons.forEach(id=>$(id).disabled=true);
+  $('deleteStudentBtn').textContent='กำลังลบ...';msg('manageStudentMsg');
+  try{
+    const removed=await rpc('sp_admin_delete_student',{p_id:r.student_id,p_room:r.room,p_name:r.full_name});
+    if(!valid())return;
+    if(removed!==true){msg('manageStudentMsg','ไม่พบข้อมูลเดิม หรือมีการเปลี่ยนชื่อ/ห้อง กรุณาปิดหน้าต่างและรีเฟรชรายชื่อก่อนลองใหม่','error');return;}
+    // Drop stale local data immediately even if the subsequent refresh fails.
+    refreshGeneration++;
+    roster=roster.filter(x=>x.student_id!==r.student_id);
+    photoCache.delete(r.student_id);
+    clearPrintReport();
+    if(selected?.student_id===r.student_id)resetStudent();
+    $('manageStudentDialog').close();managedStudent=null;
+    const room=r.room;
+    if(!roster.some(x=>x.room===room)){
+      for(const o of [...$('roomFilter').options])if(o.value===room)o.remove();
+      if(activeRoom===room)clearReport();else if(activeRoom)render();else updateStats(roster);
+    }else if(activeRoom)render();else updateStats(roster);
+    try{await refresh();if(valid())msg('adminMsg','ลบนักเรียน '+r.full_name+' ออกจากระบบแล้ว','success');}
+    catch(e){if(valid())msg('adminMsg','ลบนักเรียนแล้ว แต่โหลดรายชื่อใหม่ไม่สำเร็จ กรุณากดรีเฟรชรายชื่อ','error');}
+  }catch(e){if(valid())msg('manageStudentMsg',e.message==='ADMIN_REQUIRED'?'บัญชีนี้ไม่มีสิทธิ์ลบนักเรียน':'ลบนักเรียนไม่สำเร็จ: '+e.message,'error');}
+  finally{deleteInProgress=false;buttons.forEach(id=>$(id).disabled=false);$('deleteStudentBtn').textContent='ยืนยันลบนักเรียน';}
+};
 function csv(rows,name){const quote=v=>{let s=String(v??'');if(/^[\s]*[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};download(new Blob(['\ufeff'+rows.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),name);}
 $('exportBtn').onclick=()=>{if(isAdmin&&activeRoom)csv([['เลขที่','เลขประจำตัว','ชื่อ-สกุล','ห้อง','ชื่อเล่น','เบอร์โทร','สถานะ','วันที่ส่ง'],...filtered.map(r=>[r.seat_no,r.student_id,r.full_name,r.room,r.nickname,r.phone,status(r),date(r.submitted_at)])],'student-report-'+activeRoom.replace(/[^\wก-๙-]/g,'_')+'.csv');};
 // Dedicated print layout: 10 horizontal student rows per A4 portrait sheet.
